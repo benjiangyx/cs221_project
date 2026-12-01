@@ -1,0 +1,242 @@
+\documentclass{article} % For LaTeX2e
+\usepackage{iclr2026_conference,times}
+
+% Optional math commands from https://github.com/goodfeli/dlbook_notation.
+\input{math_commands.tex}
+
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\raggedbottom
+
+% Visible markers for content the author must fill in or confirm.
+\newcommand{\todo}[1]{\textcolor{red}{[TODO: #1]}}
+% Include a screenshot if it exists, otherwise draw a labeled placeholder box.
+\newcommand{\figorbox}[2]{%
+  \IfFileExists{#1}{\includegraphics[width=\linewidth]{#1}}%
+  {\fbox{\parbox[c][#2][c]{0.95\linewidth}{\centering\small\textcolor{red}{[screenshot: \texttt{#1}]}}}}}
+
+\title{Flashpoint: Grounded Decision Support for \\ Wildfire Initial Attack}
+
+\author{Benjamin Jiang \\
+Department of Computer Science\\
+Stanford University\\
+Stanford, CA 94305, USA \\
+\texttt{benjiang@stanford.edu}
+}
+
+\iclrfinalcopy
+\begin{document}
+
+\maketitle
+\vspace{-0.35in}
+\lhead{CS221 Progress Report}
+
+\section{Check-In Meeting Acknowledgment}
+I confirm that I have met with my mentor Shriya on 11/20/26.
+
+\section{Introduction}
+
+During the first few hours of a wildfire (initial attack), the
+incident commander (IC) has
+to estimate where the fire will be in the next 1-3 hours and what lies in
+its path. Today, that picture is assembled by hand from dispatch radio, a phone
+weather app, maps, and the NWCG \emph{Incident Response Pocket Guide}, simultaneously as the IC
+is also running the incident. Physics-based spread tools
+(FARSITE~\citep{finney1998}, built on Rothermel's
+equations~\citep{rothermel1972}) need detailed inputs and a trained analyst, and
+public fire maps (NASA FIRMS, Watch Duty) shows a fire's current location, but not where it is going. Flashpoint gives initial-attack ICs a map that shows
+live detections and a learned and calibrated short-horizon
+spread envelope. Following proposal feedback, the scope has been narrowed.
+The calibrated spread model is the core contribution, and the cited assistant is a
+stretch goal, as well as tactical, resource, and evacuation recommendations.
+
+\section{Main Approach}
+
+\textbf{Key features.}
+(1)~\emph{Incident map}: VIIRS hotspots from NASA FIRMS, clustered into
+incidents, with official CAL FIRE incident data and perimeters overlaid.
+(2)~\emph{Spread envelope}: 1/2/3-hour regions that should contain the fire's
+growth with a stated probability (90\%), from a learned and calibrated model.
+(3)~\emph{Explain panel}: the predicted growth rate, the envelope sizes, the
+model's measured coverage on held-out fires, the inputs it used, and the inputs
+that were unavailable.
+These features answer the two questions from our earlier conversations
+with firefighters, where is it going and what is in the way, and
+they follow from the request to show where every number comes from.
+
+\textbf{Example walkthrough.} An engine captain is dispatched to a reported
+20-acre grass fire with a 15\,mph southwest wind. En route, they open Flashpoint
+and tap the incident. The map centers on the latest hotspots and shows nested
+1/2/3-hour 90\% envelopes. The explain panel gives a learned growth rate of
+0.5\,km/h, shows the wind, humidity,
+fuel, and satellite fire intensity behind it, reports that such envelopes held
+x\% coverage on held-out fires, and flags that terrain slope was
+unavailable. Before arriving, the captain knows how far the fire could plausibly
+reach in the next few hours and how much to trust that estimate.
+
+\textbf{Spread model (AI core).}
+We model fire growth as an ellipse, the classic wind-driven fire
+shape~\citep{anderson1983}, described by a spread rate, a direction, and an
+elongation. The envelope grows this ellipse outward from every point of the
+current fire footprint.
+To train it, we pair consecutive VIIRS satellite passes~\citep{schroeder2014viirs}
+over 395 large California fires (2018--2024) and measure how far each fire grew
+between them, keeping only passes at least 2\,h apart because shorter gaps are
+dominated by geolocation noise. This gives about 7{,}400 examples.
+Gradient-boosted trees~\citep{ke2017lightgbm} predict the ellipse parameters from
+inputs the live app has: weather, fuel type, time of day, fire size, and
+satellite fire intensity.
+
+\textbf{Related work and key design decisions.}
+Machine-learning spread models mostly predict dense next-day burn masks with
+CNNs trained on remote-sensing data~\citep{huot2022nextday}.
+We differ in three ways: (i)~a small, interpretable output (a rate and a shape)
+that can be explained in the UI, falling back to a circle when direction is
+unpredictable; (ii)~a calibrated probability envelope instead of a single
+predicted perimeter; and (iii)~splits by fire, so no fire appears in both
+training and test, plus an untouched 2025 dataset of 32 fires as our clean test.
+
+\section{Prototype}
+
+The current prototype is a local Next.js web app with a Mapbox map, the incident
+list and panel, weather, and the explain panel.
+
+\par\medskip\noindent
+\makeatletter\def\@captype{figure}\makeatother
+\begin{center}
+\figorbox{figs/1.png}{2in}\\[6pt]
+\caption{Default View}
+\figorbox{figs/2.png}{2in}
+\caption{Explain Panel}
+\label{fig:proto}
+\end{center}
+\par\medskip
+
+
+\textbf{Preliminary model results} (Table~\ref{tab:results}). We tune every method so its envelope should contain
+the fire 90\% of the time, then test it on fires it has never seen.
+(1)~\emph{The 90\% threshold holds up on new fires.} It drops only slightly on the 2025
+fires.
+(2)~\emph{We can partly predict how fast a fire grows}, mostly from satellite
+fire intensity rather than weather. But the gain over assuming a constant growth
+rate is small, and even smaller on 2025 fires.
+(3)~\emph{We cannot predict which direction a fire spreads} from coarse wind
+data. Stretching the envelope in one direction makes it much larger for the same
+90\%, so the app uses the learned growth rate with a circular envelope.
+(4)~The deployed model's envelopes are about the same size as a constant-rate
+circle and about 4$\times$ smaller than the app's original heuristic.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+& \multicolumn{2}{c}{Test split} & \multicolumn{2}{c}{2025 holdout} \\
+Method & Coverage & Area & Coverage & Area \\
+\midrule
+Constant-rate circle (no model) & 0.88 & 1.00 & 0.89 & 1.00 \\
+Anderson wind ellipse & 0.88 & 1.79 & 0.86 & 1.81 \\
+GBDT rate + direction + shape & 0.91 & 17.1 & 0.87 & 17.8 \\
+\textbf{GBDT rate + circle (deployed)} & 0.89 & 1.05 & 0.87 & 1.00 \\
+\bottomrule
+\end{tabular}
+\caption{Coverage and envelope area (relative to the constant-rate circle; lower
+is sharper) on unseen fires, with every method calibrated to 90\%.}
+\label{tab:results}
+\end{table}
+
+\section{Initial User Testing}
+
+We showed the prototype to 2 CAL FIRE firefighters and their battalion chief, and asked for open-ended reactions. They were clear that no one would use
+the tool while actively fighting a fire. It fits instead as a command tool, run
+on the engine's onboard computer or in a mobile command post, where someone is
+evaluating the incident and deciding where to send resources.
+
+\textbf{What worked.} Participants liked having the incident, spread envelope,
+weather, and nearby assets on a single glanceable map with short outputs,
+instead of assembling that picture by hand from radio, phone apps, and separate
+maps. They preferred a range with a stated coverage over a single predicted
+perimeter that implies false precision, and liked the explain panel showing the
+growth rate, which inputs were used or missing, and how accurate the model was
+on held-out fires.
+
+\textbf{Concerns about the model.}
+(1)~\emph{The envelope can be too large to act on.} A 90\% envelope may cover so
+much ground that it does not help decide where to place resources.
+(2)~\emph{Satellite data is old.} VIIRS passes are about 12\,h apart and can
+arrive hours late, while command often has fresher perimeters from aircraft
+infrared mapping.
+(3)~\emph{It cannot deal with new fires.} A small, new fire may not show up in VIIRS yet, which is exactly when initial attack decisions are made.
+(4)~\emph{It lacks local knowledge.} The model does not know about fuel breaks, recent burn scars, roads, or structures, and incident commanders may want to correct the
+perimeter or enter what they observe.
+
+\textbf{Changes going forward.} (1)~Label the age of
+every data source. (2)~Let users adjust the perimeter and enter observations. (3)~Perhaps add support offline use
+with cached data and the model running locally.
+
+\section{Success Criteria}
+
+We updated our criteria from the proposal: since coverage alone can be met by an
+arbitrarily large envelope, we always pair it with sharpness and compare methods
+at equal coverage.
+
+\textbf{Model.} (1)~\emph{Calibration:} 2025-holdout coverage within a few points
+of 90\% (currently just under). (2)~\emph{Sharpness:} smaller envelope area than
+the baselines at equal coverage; our proposal target (25\% smaller) is not yet met.
+
+\textbf{User Statistics.} 
+\begin{itemize}
+  \setlength{\itemsep}{0pt}
+  \item \textbf{Time saved:} time to answer five standard size-up questions
+  (current wind and humidity, where the fire will be in 1 and 3\,h, which roads
+  and structures are threatened, how old the latest detection is), reported as
+  median minutes saved per question with Flashpoint.
+  \item \textbf{Size-up accuracy:} since the true outcome of each holdout fire is
+  known, the fraction of actually reached roads and structures that the
+  participant flagged, and the error of their 3-hour extent estimate, with vs.\
+  without the tool.
+  \item \textbf{Decision impact:} how often participants would change where they
+  send resources after seeing the envelope and explain panel, and why.
+  \item \textbf{Usefulness per feature:} 1--5 ratings of the map, envelope,
+  explain panel, and data-age labels.
+  
+\end{itemize}
+
+The full protocol, task sheet, observation log, and feedback form are in
+Appendix~\ref{app:study}.
+
+\textbf{Recruitment.} We will continue to contact nearby CAL FIRE units and battalion chiefs.
+
+\section{Timeline}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}lp{0.78\linewidth}@{}}
+\toprule
+\textbf{Week} & \textbf{TODO} \\
+\midrule
+Nov 23--29 & Feed terrain module and last-observed growth into the deployed model, which already trains on both; try HRRR winds, data-age labels on every source, perimeter editing and observation entry; offline caching; build tabletop scenarios and study protocol \\
+Nov 30--Dec 4 & User study (timed size-up with vs.\ without Flashpoint, accuracy against actual outcomes, ratings, interviews); final report and demo video \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Github Link}
+\url{https://github.com/benjiangyx/cs221_project}
+
+\bibliography{iclr2026_conference}
+\bibliographystyle{iclr2026_conference}
+
+\section{AI-Use Disclosure Statement}
+AI tools (Claude Code in particular) were used to help debug and write code, and to improve the wording and clarity of the report. All core ideas, experimental design, analysis, and conclusions are the author's own, and AI-assisted code and text was reviewed and verified before being included.
+
+\appendix
+\section{User Study Materials}
+\label{app:study}
+\input{study_materials.tex}
+
+\end{document}

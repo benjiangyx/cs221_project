@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import { destinationPoint } from "./geo";
+import { MODEL_WINDOW_H } from "./openmeteo";
 import type { Incident, SpreadEnvelope, SpreadResult, Weather } from "./types";
 
 /**
@@ -70,8 +71,12 @@ export interface LearnedSpreadInput {
   incident: Incident;
   weather: Weather;
   firms?: FirmsSummary | null;
-  /** Terrain rise/run along the downwind direction, if known. */
+  /** Terrain rise/run along the downwind direction, if known (lib/landfire.ts fetchSlopeAlongWind). */
   slopeAlongWind?: number | null;
+  /** Growth rate (km/h) between the last two satellite passes (lib/prev-growth.ts), if known. */
+  prevRateKmh?: number | null;
+  /** Hours between those two passes, for the explanation. */
+  prevDtH?: number | null;
   horizonHours?: number;
   now?: Date;
   /** Envelope shape; defaults to defaultSpreadShape() (circle unless SPREAD_SHAPE is set). */
@@ -128,6 +133,44 @@ function vpdKpa(tempC: number, rhPct: number): number {
   return es * (1 - rhPct / 100);
 }
 
+/** Weather values the model sees: the forecast window (as in training) or, if absent, current conditions. */
+export interface ModelWeather {
+  source: "forecast" | "current" | "climatology";
+  hours: number | null;
+  windMps: number;
+  gustMaxMps: number;
+  windFromDeg: number;
+  tempC: number;
+  rhPct: number;
+  vpdKpa: number;
+}
+
+export function modelWeather(weather: Weather): ModelWeather {
+  const w = weather.window;
+  if (w) {
+    return {
+      source: weather.source === "climatology" ? "climatology" : "forecast", hours: w.hours, windMps: w.windSpeedMps, gustMaxMps: w.windGustMaxMps,
+      windFromDeg: w.windFromDeg, tempC: w.temperatureC, rhPct: w.humidityPct, vpdKpa: w.vpdKpa,
+    };
+  }
+  return {
+    source: "current", hours: null, windMps: weather.windSpeedMps, gustMaxMps: weather.windGustMps,
+    windFromDeg: weather.windDirDeg, tempC: weather.temperatureC, rhPct: weather.humidityPct,
+    vpdKpa: vpdKpa(weather.temperatureC, weather.humidityPct),
+  };
+}
+
+function weatherLabel(weather: Weather, mw: ModelWeather): string {
+  if (mw.source === "forecast") {
+    const by = weather.source === "nws" ? "NWS" : "Open-Meteo";
+    return `next ${MODEL_WINDOW_H} h ${by} forecast (${mw.hours} hourly values)`;
+  }
+  if (mw.source === "current") return "current conditions (forecast unavailable)";
+  const b = weather.climatology;
+  const where = b?.scope === "nearby" ? `${b.fires} past fires within ${b.radiusKm} km` : `${b?.fires ?? "?"} past California fires`;
+  return `LIVE WEATHER UNAVAILABLE, typical weather during ${where} (${b?.months ?? "season"}, ERA5 2018-2024)`;
+}
+
 /** Feature vector in the model's order (see ml/common.py FEATURES). */
 export function buildFeatures(
   model: GbdtModel,
@@ -138,13 +181,14 @@ export function buildFeatures(
   const localSolarHour =
     (((now.getUTCHours() + now.getUTCMinutes() / 60 + incident.lon / 15) % 24) + 24) % 24;
   const radiusKm = incident.perimeter.radiusMeters / 1000;
+  const mw = modelWeather(weather);
 
   const values: Record<string, number | null> = {
-    wind_ms: weather.windSpeedMps,
-    gust_max_ms: weather.windGustMps,
-    rh_pct: weather.humidityPct,
-    temp_c: weather.temperatureC,
-    vpd_kpa: vpdKpa(weather.temperatureC, weather.humidityPct),
+    wind_ms: mw.windMps,
+    gust_max_ms: mw.gustMaxMps,
+    rh_pct: mw.rhPct,
+    temp_c: mw.tempC,
+    vpd_kpa: mw.vpdKpa,
     slope_wind: input.slopeAlongWind ?? null,
     hour_sin: Math.sin((2 * Math.PI * localSolarHour) / 24),
     hour_cos: Math.cos((2 * Math.PI * localSolarHour) / 24),
@@ -154,7 +198,10 @@ export function buildFeatures(
     log_frp_sum: firms ? Math.log1p(firms.totalFrp) : null,
     frp_max_t0: firms ? firms.maxFrp : null,
     log_n_det: firms ? Math.log1p(firms.pointCount) : null,
-    log_prev_rate: null, // last observed growth between passes: not tracked live yet
+    log_prev_rate:
+      input.prevRateKmh != null && Number.isFinite(input.prevRateKmh)
+        ? Math.log(input.prevRateKmh + model.rate_eps)
+        : null,
     night_t0: localSolarHour < 6 || localSolarHour >= 18 ? 1 : 0,
   };
   const x = model.features.map((f) => (f in values ? values[f] : null));
@@ -229,12 +276,13 @@ export function computeLearnedEnvelopes(
   const ell = requested === "wind_ellipse" ? model.shapes?.wind_ellipse : undefined;
   const shape: SpreadShape = ell ? "wind_ellipse" : "circle"; // fall back if not exported
   const { x, missing } = buildFeatures(model, input);
+  const mw = modelWeather(weather);
 
   // Circle: radial rate trees + k. Ellipse: head-rate trees + its own k, Anderson L:B downwind.
   const rate = Math.max(Math.exp(predictRaw(ell ?? model, x)) - model.rate_eps, 1e-3); // km/h
   const k90 = (ell ?? model).k["0.9"];
-  const lb = ell ? andersonLb(weather.windSpeedMps, ell.midflame_factor, ell.lb_max) : 1;
-  const bearingDeg = ell ? (weather.windDirDeg + 180) % 360 : 0; // downwind; windDirDeg is "from"
+  const lb = ell ? andersonLb(mw.windMps, ell.midflame_factor, ell.lb_max) : 1;
+  const bearingDeg = ell ? (mw.windFromDeg + 180) % 360 : 0; // downwind; windFromDeg is "from"
   const r0 = incident.perimeter.radiusMeters / 1000;
   if (!Number.isFinite(rate) || !Number.isFinite(k90) || !Number.isFinite(lb)) return null;
 
@@ -266,13 +314,18 @@ export function computeLearnedEnvelopes(
     ell
       ? `Held-out coverage: ${pct(ell.eval.test_coverage90)} on ${ev.test_fires} test fires, ${pct(ell.eval.holdout_2025_coverage90)} on ${ev.holdout_2025_fires} fires from 2025`
       : `Held-out coverage: ${pct(ev.test_coverage90)} on ${ev.test_fires} test fires, ${pct(ev.holdout_2025_coverage90)} on ${ev.holdout_2025_fires} fires from 2025`,
-    `Inputs: wind ${weather.windSpeedMps.toFixed(1)} m/s, RH ${Math.round(weather.humidityPct)}%, ${FUEL_CLASS[incident.fuelProxy]} fuel (${incident.fuelSource === "LANDFIRE" ? "LANDFIRE" : "estimated from location"})` +
+    `Inputs: ${weatherLabel(weather, mw)}: wind ${mw.windMps.toFixed(1)} m/s, gusts to ${mw.gustMaxMps.toFixed(1)} m/s, RH ${Math.round(mw.rhPct)}%, ${FUEL_CLASS[incident.fuelProxy]} fuel (${incident.fuelSource === "LANDFIRE" ? "LANDFIRE" : "estimated from location"})` +
       (input.firms
         ? `, FRP ${Math.round(input.firms.totalFrp)} MW from ${input.firms.pointCount} detections in the latest pass` +
           (input.firms.satellite && input.firms.time
             ? ` (${input.firms.satellite}, ${new Date(input.firms.time).toISOString().slice(11, 16)} UTC)`
             : "")
-        : ""),
+        : "") +
+      (input.prevRateKmh != null
+        ? `, last observed growth ${input.prevRateKmh.toFixed(2)} km/h` +
+          (input.prevDtH != null ? ` over the previous ${input.prevDtH.toFixed(1)} h between passes` : "")
+        : "") +
+      (input.slopeAlongWind != null ? `, downwind slope ${(input.slopeAlongWind * 100).toFixed(0)}%` : ""),
     ...(missingNames.length ? [`Not available (model uses typical values): ${missingNames.join(", ")}`] : []),
     ell
       ? `Wind-driven ellipse: L:B ${lb.toFixed(2)} toward ${Math.round(bearingDeg)}° (Anderson shape); about ${ell.eval.test_area_vs_circle.toFixed(1)}× the circle's area at equal coverage, and spread direction was ${Math.round(ev.direction_median_err_deg_downwind)}° off downwind (median)`

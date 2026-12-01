@@ -5,7 +5,10 @@
  */
 import type { Incident } from "@/lib/types";
 import { TTLCache } from "@/lib/cache";
+import { destinationPoint } from "@/lib/geo";
 
+const LF_ELEV_URL =
+  "https://lfps.usgs.gov/arcgis/rest/services/Landfire_Topo/LF2020_Elev_CONUS/ImageServer/getSamples";
 const LF_FUEL_URL =
   "https://lfps.usgs.gov/arcgis/rest/services/Landfire_LF2016/LF2016_FBFM40_CONUS/ImageServer/getSamples";
 
@@ -92,4 +95,52 @@ export function estimateFuelFromLocation(lat: number, lon: number): Incident["fu
 /** Display label matching the model's fuel classes. */
 export function fuelLabel(proxy: Incident["fuelProxy"]): string {
   return { grass: "grass", brush: "shrub", chaparral: "shrub", mixed: "timber" }[proxy];
+}
+
+const slopeCache = new TTLCache<number>(24 * 60 * 60 * 1000);
+
+/**
+ * Terrain rise/run along the downwind direction, as slope_wind in ml/build_dataset.py
+ * (stage_landfire): (elevation 1 km downwind - elevation 1 km upwind) / 2000 m, LANDFIRE LF2020.
+ * windFromDeg is the meteorological "from" direction. Null if the service fails or has no data.
+ */
+export async function fetchSlopeAlongWind(
+  lat: number,
+  lon: number,
+  windFromDeg: number
+): Promise<number | null> {
+  const down = (((windFromDeg + 180) % 360) + 360) % 360;
+  const key = `${lat.toFixed(3)},${lon.toFixed(3)},${Math.round(down)}`;
+  const hit = slopeCache.get(key);
+  if (hit !== null) return hit;
+
+  const pts = [down, down + 180].map((b) => {
+    const [la, lo] = destinationPoint(lat, lon, b % 360, 1);
+    return [lo, la];
+  });
+  try {
+    const body = new URLSearchParams({
+      geometry: JSON.stringify({ points: pts, spatialReference: { wkid: 4326 } }),
+      geometryType: "esriGeometryMultipoint",
+      returnFirstValueOnly: "true",
+      f: "json",
+    });
+    const res = await fetch(LF_ELEV_URL, { method: "POST", body, signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return null;
+    const js = (await res.json()) as { samples?: { locationId?: number; value?: string }[] };
+    const elev: (number | null)[] = [null, null];
+    for (const s of js.samples ?? []) {
+      const v = Number(s.value);
+      if (s.locationId !== undefined && s.locationId < 2 && s.value !== "NoData" && Number.isFinite(v)) {
+        elev[s.locationId] = v;
+      }
+    }
+    if (elev[0] === null || elev[1] === null) return null;
+    const slope = (elev[0] - elev[1]) / 2000;
+    slopeCache.set(key, slope);
+    return slope;
+  } catch (err) {
+    console.warn(`[LANDFIRE] elevation lookup failed at ${key}:`, err);
+    return null;
+  }
 }

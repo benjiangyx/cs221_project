@@ -122,6 +122,7 @@ export default function Home() {
       const weatherRes = await fetch(
         `/api/weather?lat=${incident.lat}&lon=${incident.lon}`
       );
+      if (!weatherRes.ok) throw new Error(`weather unavailable (${weatherRes.status})`);
       const weatherData: Weather = await weatherRes.json();
       setWeather(weatherData);
 

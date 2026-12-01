@@ -16,12 +16,46 @@ export interface Incident {
   notes: string;
 }
 
+/**
+ * Weather for an incident. With "open-meteo" the top-level fields are current conditions; with
+ * "nws" they are the NWS forecast for the current hour;
+ * with "climatology" (live weather unavailable) they are typical fire weather, not observations.
+ */
 export interface Weather {
+  source: "open-meteo" | "nws" | "climatology";
+  /** Set when source is "climatology": what the typical values were pooled from. */
+  climatology?: WeatherClimatologyBasis | null;
   windSpeedMps: number;
   windGustMps: number;
   windDirDeg: number;
   temperatureC: number;
   humidityPct: number;
+  /** Hourly forecast aggregated as in training; absent if the forecast was unavailable. */
+  window?: WeatherWindow | null;
+}
+
+export interface WeatherClimatologyBasis {
+  scope: "nearby" | "statewide";
+  radiusKm: number | null;
+  months: string; // e.g. "Nov–Jan"
+  fires: number;
+}
+
+/**
+ * Hourly forecast over the next ~12 h aggregated like ml/build_dataset.py stage_weather, which
+ * averaged ERA5 over each ~11.5 h pass interval: means, max gust, vector-mean wind direction.
+ */
+export interface WeatherWindow {
+  startISO: string;
+  endISO: string;
+  hours: number; // hourly values used (0 for a climatological estimate)
+  windSpeedMps: number; // mean of hourly speeds
+  windGustMaxMps: number; // max hourly gust
+  windFromDeg: number; // vector-mean "from" direction
+  windSteadiness: number; // |vector mean| / mean speed, 1 = steady direction
+  temperatureC: number;
+  humidityPct: number;
+  vpdKpa: number; // mean Open-Meteo vapour_pressure_deficit
 }
 
 export interface Asset {

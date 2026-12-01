@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { computeLearnedEnvelopes, type FirmsSummary, type SpreadShape } from "@/lib/spread-gbdt";
+import { computeLearnedEnvelopes, modelWeather, type FirmsSummary, type SpreadShape } from "@/lib/spread-gbdt";
+import { fetchPrevGrowth } from "@/lib/prev-growth";
+import { fetchSlopeAlongWind } from "@/lib/landfire";
 import { Incident, Weather } from "@/lib/types";
 
 export async function POST(request: NextRequest) {
@@ -26,12 +28,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Server-side model inputs; each is left missing (trees handle NaN) if its service fails.
+    const growth = await fetchPrevGrowth({
+      lat: incident.lat,
+      lon: incident.lon,
+      radiusMeters: incident.perimeter.radiusMeters,
+    });
+    // Training measured slope at the active front (latest-pass detections), not the incident centroid.
+    const front = growth?.front ?? incident;
+    // A climatological wind direction is a guess, so leave the slope missing rather than orient it.
+    const mw = modelWeather(weather);
+    const slopeAlongWind =
+      mw.source === "climatology" ? null : await fetchSlopeAlongWind(front.lat, front.lon, mw.windFromDeg);
+
     // No fallback: null means the model file is missing or the prediction was non-finite.
     const result = computeLearnedEnvelopes({
       incident,
       weather,
       firms,
       horizonHours,
+      prevRateKmh: growth?.prevRateKmh ?? null,
+      prevDtH: growth?.prevDtH ?? null,
+      slopeAlongWind,
       // Per-request override; else SPREAD_SHAPE env var, default circle.
       shape: shape === "wind_ellipse" || shape === "circle" ? shape : undefined,
     });

@@ -288,8 +288,21 @@ export default function IncidentPanel({
         {weather && (
           <div className="border-t border-zinc-700 pt-2">
             <div className="text-xs font-semibold text-zinc-300 mb-1.5">
-              Current Weather
+              {weather.source === "climatology"
+                ? "Typical Weather (live data unavailable)"
+                : weather.source === "nws"
+                  ? "Weather (NWS forecast, this hour)"
+                  : "Current Weather"}
             </div>
+            {weather.source === "climatology" && (
+              <p className="text-[11px] text-amber-400 leading-relaxed mb-1.5">
+                Not observed conditions. Median weather during{" "}
+                {weather.climatology?.scope === "nearby"
+                  ? `${weather.climatology.fires} past fires within ${weather.climatology.radiusKm} km`
+                  : `${weather.climatology?.fires ?? "past"} past California fires`}{" "}
+                in {weather.climatology?.months ?? "this season"} (ERA5, 2018–2024).
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Wind</span>
@@ -321,7 +334,7 @@ export default function IncidentPanel({
                         : "text-zinc-200"
                   }`}
                 >
-                  {weather.humidityPct}%
+                  {Math.round(weather.humidityPct)}%
                 </span>
               </div>
             </div>

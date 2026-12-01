@@ -174,7 +174,7 @@ export async function fetchFirmsHotspots(
   }
 
   const bbox = options?.bbox || CA_BBOX;
-  const days = Math.min(Math.max(options?.days || 1, 1), 10);
+  const days = Math.min(Math.max(options?.days || 1, 1), 5); // area API rejects > 5 days
   const sources = options?.sources || ["VIIRS_SNPP_NRT"];
 
   const results = await Promise.allSettled(

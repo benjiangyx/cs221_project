@@ -19,6 +19,7 @@ const fixture = JSON.parse(
 ) as { features: string[]; rows: (number | null)[][]; predictions: number[] };
 
 const weather: Weather = {
+  source: "open-meteo",
   windSpeedMps: 8.2,
   windGustMps: 12.7,
   windDirDeg: 245,

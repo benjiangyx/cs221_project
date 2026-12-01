@@ -21,7 +21,10 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const weather: Weather = await fetchWeather(lat, lon);
+    const weather: Weather | null = await fetchWeather(lat, lon);
+    if (!weather) {
+      return NextResponse.json({ error: "Weather unavailable" }, { status: 503 });
+    }
     return NextResponse.json(weather, {
       headers: {
         "Cache-Control": "no-store",
