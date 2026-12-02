@@ -28,16 +28,6 @@ const getMarkerSize = (intensity: IntensityLevel): number => {
   }
 };
 
-const getPulseSize = (intensity: IntensityLevel): number => {
-  switch (intensity) {
-    case 'critical': return 60;
-    case 'high': return 50;
-    case 'medium': return 40;
-    case 'low': return 30;
-    default: return 35;
-  }
-};
-
 /** Intensity bucket from FRP relative to the brightest live incident. */
 const getIntensityFromFRP = (frp: number, maxFrp: number): IntensityLevel => {
   if (maxFrp === 0) return 'low';
@@ -49,18 +39,21 @@ const getIntensityFromFRP = (frp: number, maxFrp: number): IntensityLevel => {
   return 'low';
 };
 
-// 1h yellow, 2h orange, 3h red
-const ENVELOPE_COLORS: Record<number, [number, number, number, number]> = {
-  1: [255, 235, 59, 80],
-  2: [255, 152, 0, 100],
-  3: [244, 67, 54, 120],
+/**
+ * Envelope styling by coverage level, in distinct hues: 50% = red fill, 90% = yellow outline over a
+ * faint fill. The 90% outline is drawn last so it stays visible when the rings nearly coincide.
+ */
+const ENVELOPE_STYLE: Record<string, { fill: [number, number, number, number]; line: [number, number, number]; width: number }> = {
+  "0.9": { fill: [255, 215, 64, 30], line: [255, 215, 64], width: 2.5 },
+  "0.5": { fill: [229, 57, 53, 100], line: [183, 28, 28], width: 1.5 },
 };
+const styleFor = (coverage: number) => ENVELOPE_STYLE[String(coverage)] ?? ENVELOPE_STYLE["0.9"];
 
-const ENVELOPE_LINE_COLORS: Record<number, [number, number, number]> = {
-  1: [255, 235, 59],
-  2: [255, 152, 0],
-  3: [244, 67, 54],
-};
+/** Outer ring of a Polygon, or of the largest part of a MultiPolygon (for label placement). */
+function outerRing(polygon: SpreadEnvelope["polygon"]): number[][] {
+  if (polygon.type === "Polygon") return polygon.coordinates[0];
+  return polygon.coordinates.reduce((best, part) => (part[0].length > best.length ? part[0] : best), [] as number[][]);
+}
 
 /** Vertex of a ring ([lon, lat][]) whose bearing from the ring's centroid is closest to bearingDeg. */
 function ringPointAtBearing(ring: number[][], bearingDeg: number): [number, number] {
@@ -91,24 +84,19 @@ interface PerimeterPolygon {
   coordinates: number[][][];
 }
 
-interface HotspotPoint {
-  lat: number;
-  lon: number;
-  frp: number;
-}
-
 interface MapViewProps {
   incident: Incident | null;
   envelopes: SpreadEnvelope[];
   assets: Asset[];
   perimeterPolygon?: PerimeterPolygon | null;
-  firmsHotspots?: HotspotPoint[];
   liveIncidents?: EnrichedIncident[];
   selectedIncidentId?: string;
   onIncidentSelect?: (incident: { id: string; name: string; lat: number; lon: number }) => void;
+  /** Horizon (hours) whose nested 50% / 90% envelopes are drawn. */
+  horizonH: number;
 }
 
-export default function MapView({ incident, envelopes, assets, perimeterPolygon, firmsHotspots, liveIncidents, selectedIncidentId, onIncidentSelect }: MapViewProps) {
+export default function MapView({ incident, envelopes, assets, perimeterPolygon, liveIncidents, selectedIncidentId, onIncidentSelect, horizonH }: MapViewProps) {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const overlayRef = useRef<MapboxOverlay | null>(null);
@@ -177,7 +165,7 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
     };
   }, []);
 
-  // Live incidents are native Mapbox markers (CSS pulse), not deck.gl layers.
+  // Live incidents are native Mapbox markers (plain dots), not deck.gl layers.
   useEffect(() => {
     if (!mapRef.current || !mapLoaded || !liveIncidents || liveIncidents.length === 0) return;
 
@@ -201,18 +189,6 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
       markerEl.className = 'relative';
       markerEl.style.cursor = 'pointer';
       markerEl.style.zIndex = isSelected ? '200' : '100';
-
-      const pulseEl = document.createElement('div');
-      pulseEl.className = 'absolute rounded-full border-2 opacity-30 pulse-animation';
-      pulseEl.style.width = `${getPulseSize(intensity)}px`;
-      pulseEl.style.height = `${getPulseSize(intensity)}px`;
-      pulseEl.style.borderColor = getMarkerColor(intensity);
-      pulseEl.style.transform = 'translate(-50%, -50%)';
-      pulseEl.style.top = '50%';
-      pulseEl.style.left = '50%';
-      pulseEl.style.position = 'absolute';
-      pulseEl.style.zIndex = '1';
-      markerEl.appendChild(pulseEl);
 
       const mainMarker = document.createElement('div');
       mainMarker.className = 'rounded-full border-2 border-white shadow-lg relative';
@@ -315,7 +291,7 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
 
     const layers: (GeoJsonLayer | ScatterplotLayer | TextLayer)[] = [];
 
-    // Bottom to top: perimeter, FIRMS hotspots, envelopes (3h behind 1h), labels, assets
+    // Bottom to top: perimeter, 90% fill, 50% fill + line, 90% outline, labels, assets
     if (perimeterPolygon) {
       layers.push(
         new GeoJsonLayer({
@@ -336,61 +312,36 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
       );
     }
 
-    if (firmsHotspots && firmsHotspots.length > 0) {
-      const maxFrp = Math.max(...firmsHotspots.map((h) => h.frp), 1);
+    const shown = envelopes
+      .filter((e) => e.tHours === horizonH)
+      .sort((a, b) => b.coverage - a.coverage); // 90% first, so 50% draws on top
+    const envLayer = (env: SpreadEnvelope, part: "fill" | "outline") => {
+      const st = styleFor(env.coverage);
+      return new GeoJsonLayer({
+        id: `envelope-${env.tHours}h-${env.coverage}-${part}`,
+        data: {
+          type: "Feature",
+          geometry: env.polygon,
+          properties: { tHours: env.tHours, coverage: env.coverage },
+        },
+        filled: part === "fill",
+        stroked: part === "outline" || env.coverage < 0.9,
+        getFillColor: st.fill,
+        getLineColor: [...st.line, 235],
+        getLineWidth: st.width,
+        lineWidthUnits: "pixels",
+        pickable: part === "fill",
+      });
+    };
+    for (const env of shown) layers.push(envLayer(env, "fill")); // 90% fill, then 50% fill + line
+    for (const env of shown.filter((e) => e.coverage >= 0.9)) layers.push(envLayer(env, "outline"));
 
-      layers.push(
-        new ScatterplotLayer({
-          id: "firms-hotspots",
-          data: firmsHotspots,
-          getPosition: (d: HotspotPoint) => [d.lon, d.lat],
-          getRadius: 400,
-          getFillColor: (d: HotspotPoint) => {
-            // yellow (low FRP) to red, more opaque at higher FRP
-            const t = Math.min(d.frp / maxFrp, 1);
-            return [
-              255,
-              Math.round(200 * (1 - t)),
-              0,
-              Math.round(80 + 120 * t),
-            ] as [number, number, number, number];
-          },
-          radiusUnits: "meters",
-          pickable: false,
-        })
-      );
-    }
-
-    const sortedEnvelopes = [...envelopes].sort((a, b) => b.tHours - a.tHours);
-    for (const env of sortedEnvelopes) {
-      const fillColor = ENVELOPE_COLORS[env.tHours] || [200, 200, 200, 80];
-      const lineColor = ENVELOPE_LINE_COLORS[env.tHours] || [200, 200, 200];
-
-      layers.push(
-        new GeoJsonLayer({
-          id: `envelope-${env.tHours}h`,
-          data: {
-            type: "Feature",
-            geometry: env.polygon,
-            properties: { tHours: env.tHours },
-          },
-          filled: true,
-          stroked: true,
-          getFillColor: fillColor,
-          getLineColor: [...lineColor, 200],
-          getLineWidth: 2,
-          lineWidthUnits: "pixels",
-          pickable: true,
-        })
-      );
-    }
-
-    // Each label sits on its ring at a different bearing so they don't overlap
-    if (envelopes.length > 0) {
-      const labels = envelopes.map((env) => ({
-        tHours: env.tHours,
-        position: ringPointAtBearing(env.polygon.coordinates[0], 45 + (env.tHours - 1) * 40),
-        text: `${env.tHours} h · 90%`,
+    // Labels on each ring at different bearings so they don't overlap
+    if (shown.length > 0) {
+      const labels = shown.map((env) => ({
+        coverage: env.coverage,
+        position: ringPointAtBearing(outerRing(env.polygon), env.coverage >= 0.9 ? 45 : 135),
+        text: `${env.tHours} h · ${Math.round(env.coverage * 100)}%`,
       }));
       layers.push(
         new TextLayer({
@@ -402,8 +353,8 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
           getColor: [255, 255, 255, 255],
           fontWeight: 600,
           background: true,
-          getBackgroundColor: (d: { tHours: number }) =>
-            [...(ENVELOPE_LINE_COLORS[d.tHours] || [200, 200, 200]).map((c) => Math.round(c * 0.45)), 230] as [number, number, number, number],
+          getBackgroundColor: (d: { coverage: number }) =>
+            [...styleFor(d.coverage).line.map((c) => Math.round(c * 0.45)), 230] as [number, number, number, number],
           backgroundPadding: [4, 2],
           getTextAnchor: "start",
           getAlignmentBaseline: "center",
@@ -434,7 +385,7 @@ export default function MapView({ incident, envelopes, assets, perimeterPolygon,
     }
 
     overlayRef.current.setProps({ layers });
-  }, [envelopes, assets, perimeterPolygon, firmsHotspots, mapLoaded]);
+  }, [envelopes, assets, perimeterPolygon, mapLoaded, horizonH]);
 
   if (mapError) {
     return (

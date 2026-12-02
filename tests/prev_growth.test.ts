@@ -109,3 +109,32 @@ describe("buildFeatures with live prev rate and slope", () => {
     expect(missing).toEqual(expect.arrayContaining(["log_prev_rate", "slope_wind"]));
   });
 });
+
+describe("computePrevGrowth footprint", () => {
+  const inc = { lat: 38, lon: -121, radiusMeters: 1000 };
+  const h = (lat: number, lon: number, time: string, sat = "N") => ({
+    latitude: lat, longitude: lon, brightness: 330, scan: 0.4, track: 0.4,
+    acq_date: "2026-08-01", acq_time: time, satellite: sat, instrument: "VIIRS", confidence: "n",
+    version: "2.0NRT", bright_t31: 290, frp: 10, daynight: "D",
+  });
+
+  it("returns the main component's deduped footprint; ignores a separate fire", () => {
+    const hs = [
+      h(38, -121, "0930"), h(38.0001, -121, "0930"), // same 200 m cell: deduped
+      h(38.01, -121, "2130"),
+      h(38.3, -121, "2130"), // 33 km away: separate fire, not in the footprint
+    ];
+    const g = computePrevGrowth(hs, inc);
+    expect(g.footprintCount).toBe(2);
+    expect(g.footprint).toHaveLength(2);
+    expect(g.footprint!.every((p) => p.lat < 38.1)).toBe(true);
+  });
+
+  it("thins large footprints to <= 800 points but reports the full count", () => {
+    const hs = [];
+    for (let i = 0; i < 40; i++) for (let j = 0; j < 30; j++) hs.push(h(38 + i * 0.0025, -121 + j * 0.003, "0930"));
+    const g = computePrevGrowth(hs, { ...inc, radiusMeters: 20000 });
+    expect(g.footprintCount).toBe(1200);
+    expect(g.footprint!.length).toBe(800);
+  });
+});

@@ -64,7 +64,16 @@ export interface PrevGrowth {
   /** Active front (mean of latest-pass detections in the main component); training's `front`. */
   front: { lat: number; lon: number } | null;
   latestPassTime: string | null;
+  /**
+   * Current footprint of the main component: 200 m-deduped detections from every pass in the
+   * window, thinned to <= MAX_FOOTPRINT points for drawing envelopes. Null if no detections.
+   */
+  footprint: { lat: number; lon: number }[] | null;
+  /** Unthinned deduped footprint size; footprint area = count x 0.04 km2, as training's foot_area_km2. */
+  footprintCount: number | null;
 }
+
+const MAX_FOOTPRINT = 800;
 
 interface Det {
   lat: number;
@@ -155,6 +164,11 @@ function dedup(pts: XY[]): XY[] {
 function thin(pts: XY[], n: number): XY[] {
   if (pts.length <= n) return pts;
   return Array.from({ length: n }, (_, i) => pts[Math.floor((i * pts.length) / n)]);
+}
+
+function thinIdx(idx: number[], n: number): number[] {
+  if (idx.length <= n) return idx;
+  return Array.from({ length: n }, (_, i) => idx[Math.floor((i * idx.length) / n)]);
 }
 
 /** np.quantile with linear interpolation. */
@@ -313,7 +327,9 @@ export function computePrevGrowth(
   hotspots: FirmsHotspot[],
   incident: { lat: number; lon: number; radiusMeters: number }
 ): PrevGrowth {
-  const none: PrevGrowth = { prevRateKmh: null, prevDtH: null, front: null, latestPassTime: null };
+  const none: PrevGrowth = {
+    prevRateKmh: null, prevDtH: null, front: null, latestPassTime: null, footprint: null, footprintCount: null,
+  };
   const [ix, iy] = toEpsg3310(incident.lat, incident.lon);
 
   let dets: Det[] = hotspots
@@ -343,7 +359,18 @@ export function computePrevGrowth(
   const xy = (ds: Det[]) => ds.map((d) => [d.x, d.y] as XY);
 
   // Current front: mean of latest-pass detections in the component holding most of them.
-  const footNow = dedup(xy(passes.flatMap((p) => p.dets)));
+  const allDets = passes.flatMap((p) => p.dets);
+  const footNow = dedup(xy(allDets));
+  // Lat/lon of each deduped point: dedup keeps first-occurrence order, so walk the same detections.
+  const footLatLon: { lat: number; lon: number }[] = [];
+  const seenKeys = new Set<string>();
+  for (const d of allDets) {
+    const k = `${Math.round(d.x / DEDUP_GRID_M) * DEDUP_GRID_M},${Math.round(d.y / DEDUP_GRID_M) * DEDUP_GRID_M}`;
+    if (!seenKeys.has(k)) {
+      seenKeys.add(k);
+      footLatLon.push({ lat: d.lat, lon: d.lon });
+    }
+  }
   const nowLab = components(footNow, LINK_M);
   const nowGrid = new Grid(footNow, DEDUP_GRID_M);
   const pnLab = pn.dets.map((d) => nowLab[nowGrid.nearest(d.x, d.y, DEDUP_GRID_M).i]);
@@ -353,11 +380,14 @@ export function computePrevGrowth(
   const frontDets = pn.dets.filter((_, i) => pnLab[i] === main);
   const front = mean(xy(frontDets));
   const [frontLat, frontLon] = mean(frontDets.map((d) => [d.lat, d.lon] as XY));
+  const mainIdx = footNow.map((_, i) => i).filter((i) => nowLab[i] === main);
   const result: PrevGrowth = {
     prevRateKmh: null,
     prevDtH: null,
     front: { lat: frontLat, lon: frontLon },
     latestPassTime: new Date(pn.t).toISOString(),
+    footprint: thinIdx(mainIdx, MAX_FOOTPRINT).map((i) => footLatLon[i]),
+    footprintCount: mainIdx.length,
   };
   if (passes.length < 2) return result; // first pass of the fire: no previous pair
 

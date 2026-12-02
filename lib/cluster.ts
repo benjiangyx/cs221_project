@@ -199,29 +199,17 @@ export function clusterHotspots(
   return clusters;
 }
 
-function generateClusterName(cluster: FireCluster, index: number): string {
-  const satCounts = new Map<string, number>();
-  for (const hs of cluster.hotspots) {
-    const sat = hs.satellite || "Unknown";
-    satCounts.set(sat, (satCounts.get(sat) || 0) + 1);
-  }
-  const dominantSat = [...satCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "Satellite";
-
-  const latDir = cluster.centroidLat >= 0 ? "N" : "S";
-  const lonDir = cluster.centroidLon >= 0 ? "E" : "W";
-
-  return `${dominantSat} Detection ${index + 1} (${Math.abs(cluster.centroidLat).toFixed(2)}${latDir}, ${Math.abs(cluster.centroidLon).toFixed(2)}${lonDir})`;
+/** Name for a cluster no agency has named; matched clusters are renamed from CAL FIRE / perimeters. */
+function generateClusterName(cluster: FireCluster): string {
+  return `Hotspot · ${cluster.centroidLat.toFixed(2)}, ${cluster.centroidLon.toFixed(2)}`;
 }
 
-export function clusterToEnrichedIncident(
-  cluster: FireCluster,
-  index: number
-): EnrichedIncident {
+export function clusterToEnrichedIncident(cluster: FireCluster): EnrichedIncident {
   const satellites = [...new Set(cluster.hotspots.map((h) => h.satellite).filter(Boolean))];
 
   const incident: Incident = {
     id: cluster.id,
-    name: generateClusterName(cluster, index),
+    name: generateClusterName(cluster),
     lat: cluster.centroidLat,
     lon: cluster.centroidLon,
     startTimeISO: cluster.lastSeen,
@@ -232,14 +220,7 @@ export function clusterToEnrichedIncident(
     // Location estimate; /api/fires/live replaces it with a LANDFIRE lookup when available.
     fuelProxy: estimateFuelFromLocation(cluster.centroidLat, cluster.centroidLon),
     fuelSource: "estimated",
-    notes: [
-      `${cluster.pointCount} satellite detections`,
-      `Max FRP: ${cluster.maxFrp.toFixed(1)} MW`,
-      `Last seen: ${new Date(cluster.lastSeen).toLocaleString()}`,
-      satellites.length > 0 ? `Satellites: ${satellites.join(", ")}` : null,
-    ]
-      .filter(Boolean)
-      .join(" • "),
+    notes: "", // hotspot count, last seen and satellites are shown from `firms`
   };
 
   return {

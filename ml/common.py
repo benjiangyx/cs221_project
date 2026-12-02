@@ -11,16 +11,19 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
-from ellipse import elliptical_scores, envelope_growth_area, hull_edges
+from ellipse import elliptical_scores, envelope_growth_area, hull_edges, polygon_growth_area, polygon_scores
+from footprint import ALPHA_KM, inside_region, region_score_points
 
 ML = Path(__file__).resolve().parent
 DATA, RESULTS = ML / "data", ML / "results"
 RATE_EPS = 0.01  # km/h, floor for log-rate targets (zero-growth pairs)
 
-# Features the live app can supply. It passes slope_wind and log_prev_rate as missing (trees handle NaN).
+# Features the live app can supply; missing ones are passed as NaN (trees handle it).
+# log_foot_area_t0: footprint size from t0 detections only (ml/build_shape_features.py). The original
+# log_foot_area could include patches joined only by future growth (1.4% of pairs); see shape_experiment.json.
 FEATURES = [
     "wind_ms", "gust_max_ms", "rh_pct", "temp_c", "vpd_kpa", "slope_wind",
-    "hour_sin", "hour_cos", "month", "log_foot_area", "fuel_class",
+    "hour_sin", "hour_cos", "month", "log_foot_area_t0", "fuel_class",
     "log_frp_sum", "frp_max_t0", "log_n_det", "log_prev_rate", "night_t0",
 ]
 FUEL_CLASSES = ["grass", "shrub", "timber"]  # fuel_class codes 0, 1, 2
@@ -41,6 +44,11 @@ def load_pairs(name: str = "pairs.parquet") -> pd.DataFrame:
     d["circ_rate_kmh"] = [
         float(np.quantile(cKDTree(np.reshape(f, (-1, 2))).query(np.reshape(n, (-1, 2)))[0], 0.9)) / 1000 / dt
         if len(n) else 0.0 for n, f, dt in zip(d.new_xy, d.foot_xy, d.dt_h)]
+    # leak-free footprint size and shape (ml/build_shape_features.py), when built
+    shape = DATA / name.replace("pairs", "shape_features")
+    if shape.exists():
+        d = d.merge(pd.read_parquet(shape), on=["fire_id", "comp", "t0"], how="left")
+        d["log_foot_area_t0"] = np.log1p(d.foot_area_t0_km2)
     return d
 
 
@@ -91,17 +99,38 @@ def params_anderson(d: pd.DataFrame, rate: float) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------- envelope scoring
-def growth_geometry(d: pd.DataFrame) -> list[tuple[np.ndarray, np.ndarray]]:
-    """(new_xy_km, foot_xy_km) for each pair."""
-    return [(np.asarray(n).reshape(-1, 2) / 1000, np.asarray(f).reshape(-1, 2) / 1000)
-            for n, f in zip(d.new_xy, d.foot_xy)]
+# Footprint representation: concave hull (alpha shape, footprint.py) of the detections, or None for the
+# original point footprint (each detection a point). Applies to every method, so comparisons stay fair.
+FOOTPRINT_ALPHA_KM: float | None = ALPHA_KM
+
+
+def growth_geometry(d: pd.DataFrame, alpha: float | None = None) -> list[tuple]:
+    """Per pair: (new_xy_km, foot_xy_km, score_points_km, new_inside_footprint_mask)."""
+    alpha = FOOTPRINT_ALPHA_KM if alpha is None else alpha
+    out = []
+    for n, f in zip(d.new_xy, d.foot_xy):
+        new, foot = np.asarray(n).reshape(-1, 2) / 1000, np.asarray(f).reshape(-1, 2) / 1000
+        if alpha:
+            pts, tri, keep = region_score_points(foot, alpha)
+            out.append((new, foot, pts, inside_region(new, tri, keep)))
+        else:
+            out.append((new, foot, foot, np.zeros(len(new), bool)))
+    return out
 
 
 def normalized_scores(d: pd.DataFrame, P: pd.DataFrame, geom) -> list[np.ndarray]:
     """Per-pair s(p) / predicted head distance; p is inside the k-scaled envelope iff score <= k."""
     out = []
-    for (new, foot), th, lb, r, dt in zip(geom, P.theta_deg, P.lb, P.rate_kmh, d.dt_h):
-        out.append(elliptical_scores(new, foot, th, lb) / (r * dt) if len(new) else np.zeros(0))
+    verts = P["verts"] if "verts" in P else [None] * len(P)  # polygon shapes (ml/sector.py)
+    for (new, _, pts, inside), th, lb, r, dt, v in zip(geom, P.theta_deg, P.lb, P.rate_kmh, d.dt_h, verts):
+        if not len(new):
+            out.append(np.zeros(0))
+            continue
+        s = np.zeros(len(new))  # inside the footprint region: already burned area
+        o = ~inside
+        if o.any():
+            s[o] = polygon_scores(new[o], pts, v) if v is not None else elliptical_scores(new[o], pts, th, lb)
+        out.append(s / (r * dt))
     return out
 
 
@@ -121,6 +150,12 @@ def pair_coverage(scores: list[np.ndarray], k: float) -> np.ndarray:
 def envelope_areas(d: pd.DataFrame, P: pd.DataFrame, geom, k: float) -> np.ndarray:
     """Area added by the k-scaled envelope around each pair's local footprint hull."""
     out = []
-    for (new, foot), th, lb, r, dt in zip(geom, P.theta_deg, P.lb, P.rate_kmh, d.dt_h):
-        out.append(envelope_growth_area(k * r * dt, lb, th, *hull_edges(foot)) if len(new) else np.nan)
+    verts = P["verts"] if "verts" in P else [None] * len(P)
+    for (new, foot, _, _), th, lb, r, dt, v in zip(geom, P.theta_deg, P.lb, P.rate_kmh, d.dt_h, verts):
+        if not len(new):
+            out.append(np.nan)
+        elif v is not None:
+            out.append(polygon_growth_area(k * r * dt, v, *hull_edges(foot)))
+        else:
+            out.append(envelope_growth_area(k * r * dt, lb, th, *hull_edges(foot)))
     return np.array(out)

@@ -72,24 +72,90 @@ describe("buildFeatures", () => {
 describe("computeLearnedEnvelopes", () => {
   const result = computeLearnedEnvelopes({ incident, weather, firms, now }, model)!;
 
-  it("returns 1/2/3 h envelopes labeled with the learned model", () => {
+  it("returns 50% and 90% envelopes for 1/2/3 h, labeled with the learned model", () => {
     expect(result.explain.model).toBe("gbdt-conformal-v1");
-    expect(result.envelopes.map((e) => e.tHours)).toEqual([1, 2, 3]);
+    expect(result.envelopes.map((e) => [e.tHours, e.coverage])).toEqual([
+      [1, 0.5], [1, 0.9], [2, 0.5], [2, 0.9], [3, 0.5], [3, 0.9],
+    ]);
     expect(result.explain.rateKmH).toBeGreaterThan(0);
+    expect(result.explain.footprintSource).toBe("disk"); // no footprint given
   });
 
-  it("envelopes contain the incident and grow with time", () => {
-    const radii = result.envelopes.map((e) => {
-      const ring = e.polygon.coordinates[0];
+  it("disk fallback: radius = r0 + k * rate * t, 50% inside 90%", () => {
+    const radius = (e: (typeof result.envelopes)[number]) => {
+      if (e.polygon.type !== "Polygon") throw new Error("disk fallback is a Polygon");
       expect(pointInPolygon(incident.lat, incident.lon, e.polygon.coordinates)).toBe(true);
-      return distanceKm(incident.lat, incident.lon, ring[0][1], ring[0][0]);
-    });
-    expect(radii[0]).toBeGreaterThan(incident.perimeter.radiusMeters / 1000);
-    expect(radii[1]).toBeGreaterThan(radii[0]);
-    expect(radii[2]).toBeGreaterThan(radii[1]);
-    // radius = r0 + k90 * rate * t
-    const expected = 0.4 + model.k["0.9"] * result.explain.rateKmH * 3;
-    expect(radii[2]).toBeCloseTo(expected, 2);
+      const p = e.polygon.coordinates[0][0];
+      return distanceKm(incident.lat, incident.lon, p[1], p[0]);
+    };
+    for (const a of ["0.5", "0.9"]) {
+      const r = result.envelopes.filter((e) => e.coverage === Number(a)).map(radius);
+      expect(r[0]).toBeGreaterThan(incident.perimeter.radiusMeters / 1000);
+      expect(r[1]).toBeGreaterThan(r[0]);
+      expect(r[2]).toBeCloseTo(0.4 + model.k[a] * result.explain.rateKmH * 3, 2);
+    }
+    for (let t = 1; t <= 3; t++) {
+      const [r50, r90] = [0.5, 0.9].map((c) => radius(result.envelopes.find((e) => e.tHours === t && e.coverage === c)!));
+      expect(r50).toBeLessThan(r90);
+    }
+  });
+
+  it("skips levels the model wasn't calibrated at", () => {
+    const k = { ...model.k };
+    delete k["0.5"];
+    const r = computeLearnedEnvelopes({ incident, weather, firms, now }, { ...model, k })!;
+    expect(r.envelopes.map((e) => e.coverage)).toEqual([0.9, 0.9, 0.9]);
+    expect(Object.keys(r.explain.growthKmByLevel)).toEqual(["0.9"]);
+  });
+
+  it("grows from a footprint when given one, and uses it for log_foot_area_t0", () => {
+    // 3 x 3 grid of footprint points 200 m apart
+    const fp = [-1, 0, 1].flatMap((i) => [-1, 0, 1].map((j) => ({ lat: incident.lat + j * 0.0018, lon: incident.lon + i * 0.00226 })));
+    const r = computeLearnedEnvelopes({ incident, weather, firms, now, footprint: fp, footprintCount: 9 }, model)!;
+    expect(r.explain.footprintSource).toBe("viirs");
+    expect(r.envelopes).toHaveLength(6);
+    for (const e of r.envelopes) {
+      expect(e.polygon.type).toBe("MultiPolygon");
+      expect(e.polygon.coordinates.length).toBeGreaterThan(0);
+    }
+    const { x } = buildFeatures(model, { incident, weather, now, footprintCount: 9 });
+    expect(x[model.features.indexOf("log_foot_area_t0")]).toBeCloseTo(Math.log1p(9 * 0.04), 12);
+    expect(r.explain.notes.join(" ")).toMatch(/Grown from the current VIIRS footprint \(9 points/);
+  });
+
+  it("returns per-hour growth and drivers for the summary", () => {
+    const { growthKm, drivers, missingInputs } = result.explain;
+    expect(growthKm).toHaveLength(3);
+    growthKm.forEach((g, i) =>
+      expect(g).toBeCloseTo(model.k["0.9"] * result.explain.rateKmH * (i + 1), 6)
+    );
+    expect(drivers.rhPct).toBeGreaterThan(0);
+    expect(drivers.fuel).toBeTruthy();
+    expect(missingInputs).toContain("terrain slope");
+  });
+
+  it("sector8 grows a downwind-leaning polygon from the footprint, and falls back to the circle", () => {
+    const fp = [{ lat: incident.lat, lon: incident.lon }];
+    const r = computeLearnedEnvelopes({ incident, weather, firms, now, footprint: fp, footprintCount: 1, shape: "sector8" }, model)!;
+    expect(r.explain.shape).toBe("sector8");
+    expect(r.explain.bearingDeg).toBeCloseTo((weather.windDirDeg + 180) % 360, 6);
+    expect(r.explain.notes.join(" ")).toMatch(/8-sector profile leaning downwind/);
+    // reach is longer downwind than upwind on the 90% 3 h envelope
+    const env = r.envelopes.find((e) => e.tHours === 3 && e.coverage === 0.9)!;
+    const ring = (env.polygon.coordinates as number[][][][])[0][0];
+    const down = (weather.windDirDeg + 180) % 360;
+    const reach = (b: number) =>
+      Math.max(...ring.filter(([lo, la]) => {
+        const brg = (Math.atan2((lo - incident.lon) * Math.cos((incident.lat * Math.PI) / 180), la - incident.lat) * 180) / Math.PI;
+        return Math.abs(((brg - b + 540) % 360) - 180) < 15;
+      }).map(([lo, la]) => distanceKm(incident.lat, incident.lon, la, lo)));
+    expect(reach(down)).toBeGreaterThan(reach((down + 180) % 360));
+
+    // no footprint, or climatology weather: circle
+    expect(computeLearnedEnvelopes({ incident, weather, firms, now, shape: "sector8" }, model)!.explain.shape).toBe("circle");
+    const clim = { ...weather, source: "climatology" as const, window: { startISO: "", endISO: "", hours: 0, windSpeedMps: 3,
+      windGustMaxMps: 6, windFromDeg: 200, windSteadiness: 0.5, temperatureC: 20, humidityPct: 40, vpdKpa: 1 } };
+    expect(computeLearnedEnvelopes({ incident, weather: clim, firms, now, footprint: fp, shape: "sector8" }, model)!.explain.shape).toBe("circle");
   });
 
   it("explains its evidence and limitations", () => {

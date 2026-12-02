@@ -90,8 +90,10 @@ def main():
             "calibration_fires": calib["n_cal_fires"],
             "test_fires": test["n_test_fires"],
             "test_coverage90": test["envelope"][METHOD]["coverage90"],
+            "test_coverage50": test["envelope"][METHOD]["reliability"]["0.5"],
             "holdout_2025_fires": hold["n_test_fires"],
             "holdout_2025_coverage90": hold["envelope"][METHOD]["coverage90"],
+            "holdout_2025_coverage50": hold["envelope"][METHOD]["reliability"]["0.5"],
             "direction_median_err_deg_downwind": test["point"]["direction_median_abs_err_deg"]["downwind"],
         },
     }
@@ -108,12 +110,37 @@ def main():
             "midflame_factor": 0.4,
             "eval": {
                 "test_coverage90": test["envelope"][ELL_METHOD]["coverage90"],
+                "test_coverage50": test["envelope"][ELL_METHOD]["reliability"]["0.5"],
                 "holdout_2025_coverage90": hold["envelope"][ELL_METHOD]["coverage90"],
+                "holdout_2025_coverage50": hold["envelope"][ELL_METHOD]["reliability"]["0.5"],
                 "test_area_vs_circle": test["envelope"][ELL_METHOD]["rel_area_vs_circle"],
                 "holdout_2025_area_vs_circle": hold["envelope"][ELL_METHOD]["rel_area_vs_circle"],
             },
         }
     }
+
+    # Optional 8-sector profile (ml/sector.py): same radial-rate trees as the circle, polygon shape by wind
+    # tertile. Opt-in only: it did not beat the circle at equal coverage (see eval).
+    prof = json.loads((RESULTS / "sector_profile.json").read_text()) if (RESULTS / "sector_profile.json").exists() else None
+    SEC = "gbdt_sector8_wind"
+    if prof and SEC in calib["k"]:
+        mj["shapes"]["sector8"] = {
+            "description": "Learned radial rate x 8-sector radius profile (45 deg sectors clockwise from downwind) "
+                           "for the wind-speed tertile, mean radius 1; polygon through sector radii, convex hull",
+            "wind_edges_ms": prof["wind_edges_ms"],
+            "by_wind": prof["by_wind"],
+            "n_verts": 32,
+            "k": {a: calib["k"][SEC][a] for a in calib["k"][SEC]},
+            "eval": {
+                "test_coverage90": test["envelope"][SEC]["coverage90"],
+                "test_coverage50": test["envelope"][SEC]["reliability"]["0.5"],
+                "holdout_2025_coverage90": hold["envelope"][SEC]["coverage90"],
+                "holdout_2025_coverage50": hold["envelope"][SEC]["reliability"]["0.5"],
+                "test_area_vs_circle": test["envelope"][SEC]["rel_area_vs_circle"],
+                "holdout_2025_area_vs_circle": hold["envelope"][SEC]["rel_area_vs_circle"],
+                "head_to_back": prof["shape"]["head_to_back"],
+            },
+        }
 
     # parity on real rows, including missing prev rate / slope
     d = load_pairs()

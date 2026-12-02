@@ -71,10 +71,12 @@ export interface Asset {
 
 export interface SpreadEnvelope {
   tHours: number;
-  polygon: {
-    type: "Polygon";
-    coordinates: number[][][];
-  };
+  /** Calibrated probability of containing the fire's growth: 0.5 or 0.9. */
+  coverage: number;
+  /** MultiPolygon when grown from a multi-part footprint (spot fires, separate lobes). */
+  polygon:
+    | { type: "Polygon"; coordinates: number[][][] }
+    | { type: "MultiPolygon"; coordinates: number[][][][] };
 }
 
 export interface SpreadResult {
@@ -82,11 +84,30 @@ export interface SpreadResult {
   explain: {
     model: string;
     /** Envelope shape; a circle is an ellipse with lengthToBreadth = 1. */
-    shape: "circle" | "wind_ellipse";
+    shape: "circle" | "wind_ellipse" | "sector8";
     lengthToBreadth: number;
     /** Major-axis bearing (deg clockwise from north), null for a circle. */
     bearingDeg: number | null;
     rateKmH: number;
+    /** 90% envelope growth beyond the current footprint (km) at 1..H hours. */
+    growthKm: number[];
+    /** Growth beyond the footprint (km) at 1..H hours, by coverage level ("0.5", "0.9"). */
+    growthKmByLevel: Record<string, number[]>;
+    /** "viirs" = grown from the satellite footprint; "disk" = footprint unavailable, grown from a disk. */
+    footprintSource: "viirs" | "disk";
+    footprintPoints: number | null;
+    /** Forecast-window weather and fuel the model saw, for the at-a-glance summary. */
+    drivers: {
+      windMps: number;
+      gustMaxMps: number;
+      rhPct: number;
+      fuel: string;
+      /** "forecast" = next-hours window, "current" = forecast unavailable, "climatology" = typical values. */
+      weatherBasis: "forecast" | "current" | "climatology";
+      forecastHours: number | null;
+    };
+    /** Inputs the model filled with typical values. */
+    missingInputs: string[];
     notes: string[];
   };
 }

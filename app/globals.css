@@ -208,22 +208,6 @@
   animation: pulse-ring 2s ease-out infinite;
 }
 
-/* Fire marker pulse animation */
-@keyframes pulse {
-  0%, 100% {
-    transform: translate(-50%, -50%) scale(1);
-    opacity: 0.3;
-  }
-  50% {
-    transform: translate(-50%, -50%) scale(1.5);
-    opacity: 0;
-  }
-}
-
-.pulse-animation {
-  animation: pulse 2s ease-out infinite;
-}
-
 /* Slide-in animation for changes banner */
 @keyframes slide-in-from-top {
   from {

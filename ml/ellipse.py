@@ -92,3 +92,34 @@ def fit_tightest_ellipse(
             if area < best[3]:
                 best = (float(theta), float(lb), head, area)
     return best[0], best[1], best[2]
+
+
+def _polygon_halfplanes(verts: np.ndarray) -> np.ndarray:
+    """Rows (n_x, n_y) / c for each edge n . x <= c of a counter-clockwise convex polygon around the origin."""
+    v = np.asarray(verts, float)
+    e = np.roll(v, -1, axis=0) - v
+    n = np.stack([e[:, 1], -e[:, 0]], axis=1)  # outward for counter-clockwise order
+    c = (n * v).sum(axis=1)
+    if not (c > 0).all():
+        raise ValueError("polygon must contain the origin")
+    return n / c[:, None]
+
+
+def polygon_scores(new_xy: np.ndarray, foot_xy: np.ndarray, verts: np.ndarray) -> np.ndarray:
+    """min over footprint points of the polygon's gauge at p - f (lib/envelope.ts compileShape "polygon")."""
+    if len(new_xy) == 0:
+        return np.zeros(0)
+    d = new_xy[:, None, :] - foot_xy[None, :, :]
+    g = np.zeros(d.shape[:2])
+    for h in _polygon_halfplanes(verts):
+        np.maximum(g, d @ h, out=g)
+    return g.min(axis=1)
+
+
+def polygon_growth_area(scale: float, verts: np.ndarray, edge_len: np.ndarray, edge_normal: np.ndarray) -> float:
+    """area(K (+) scale*E) - area(K) for convex K, convex polygon E (Steiner: sum_i L_i h_E(n_i) + area(E))."""
+    V = scale * np.asarray(verts, float)
+    support = (edge_normal @ V.T).max(axis=1) if len(edge_len) else np.zeros(0)
+    x, y = V[:, 0], V[:, 1]
+    area_e = 0.5 * abs(float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1))))
+    return float((edge_len * support).sum() + area_e)

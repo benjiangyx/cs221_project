@@ -41,23 +41,19 @@ export default function Legend() {
           <div className="px-4 py-3 space-y-3">
             <div>
               <div className="text-zinc-400 text-[10px] font-medium mb-1.5 uppercase tracking-wide">
-                Spread Envelope (90%)
+                Spread Envelope
               </div>
               <div className="text-zinc-500 text-[10px] leading-snug mb-1.5">
-                Area expected to contain the fire with 90% probability
+                Area expected to contain the fire&apos;s growth over the selected horizon with 50% / 90% probability
               </div>
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded border border-white/40 flex-shrink-0" style={{ backgroundColor: 'rgba(255, 235, 59, 0.4)' }} />
-                  <span className="text-zinc-200 text-xs">1 hour</span>
+                  <div className="w-4 h-4 rounded flex-shrink-0" style={{ backgroundColor: 'rgba(229, 57, 53, 0.4)', border: '1.5px solid rgb(183, 28, 28)' }} />
+                  <span className="text-zinc-200 text-xs">50%</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded border border-white/40 flex-shrink-0" style={{ backgroundColor: 'rgba(255, 152, 0, 0.5)' }} />
-                  <span className="text-zinc-200 text-xs">2 hours</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded border border-white/40 flex-shrink-0" style={{ backgroundColor: 'rgba(244, 67, 54, 0.6)' }} />
-                  <span className="text-zinc-200 text-xs">3 hours</span>
+                  <div className="w-4 h-4 rounded flex-shrink-0" style={{ backgroundColor: 'rgba(255, 215, 64, 0.12)', border: '2.5px solid rgb(255, 215, 64)' }} />
+                  <span className="text-zinc-200 text-xs">90%</span>
                 </div>
               </div>
             </div>

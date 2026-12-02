@@ -7,12 +7,19 @@ interface ControlsBarProps {
   onRefresh: () => void;
   lastUpdated: Date | null;
   liveIncidentCount: number;
+  /** Spread horizon whose envelopes the map shows. */
+  horizonH: number;
+  onHorizonChange: (h: number) => void;
 }
+
+const HORIZONS = [1, 2, 3];
 
 export default function ControlsBar({
   onRefresh,
   lastUpdated,
   liveIncidentCount,
+  horizonH,
+  onHorizonChange,
 }: ControlsBarProps) {
   return (
     <div className="relative z-[9999]">
@@ -37,13 +44,14 @@ export default function ControlsBar({
 
             <path
               d="M12 3 L13.5 8 L18 7 L14 11 L16 15 L12 13 L8 15 L10 11 L6 7 L10.5 8 Z"
+              transform="translate(0 2)"
               fill="url(#flameGradient)"
               className="drop-shadow-lg"
             />
 
             <circle
               cx="12"
-              cy="11"
+              cy="12"
               r="2.5"
               fill="url(#hotspotGradient)"
             />
@@ -95,6 +103,25 @@ export default function ControlsBar({
         >
           ↻ Refresh
         </Button>
+
+        <div className="flex items-center gap-1.5" role="group" aria-label="Spread horizon">
+          <span className="text-xs text-zinc-500">Spread in</span>
+          <div className="flex rounded-md border border-zinc-700 overflow-hidden">
+            {HORIZONS.map((h) => (
+              <button
+                key={h}
+                type="button"
+                aria-pressed={horizonH === h}
+                onClick={() => onHorizonChange(h)}
+                className={`text-xs h-8 px-2.5 ${
+                  horizonH === h ? "bg-orange-500/20 text-orange-300" : "text-zinc-400 hover:text-white hover:bg-zinc-800"
+                }`}
+              >
+                {h} h
+              </button>
+            ))}
+          </div>
+        </div>
 
         <Legend />
 

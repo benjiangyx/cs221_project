@@ -28,6 +28,8 @@ LABELS = {
     "gbdt_rate_anderson_shape": "GBDT rate + Anderson shape",
     "gbdt_rate_circle": "GBDT ellipse-head rate + circle",
     "gbdt_circle": "GBDT radial rate + circle (deployable)",
+    "gbdt_sector8": "GBDT radial rate + 8-sector profile",
+    "gbdt_sector8_wind": "GBDT radial rate + 8-sector profile by wind",
 }
 REF = "circle_const"
 

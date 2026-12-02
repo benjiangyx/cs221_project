@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { computeLearnedEnvelopes, modelWeather, type FirmsSummary, type SpreadShape } from "@/lib/spread-gbdt";
+import { computeLearnedEnvelopes, modelWeather, SPREAD_SHAPES, type FirmsSummary, type SpreadShape } from "@/lib/spread-gbdt";
 import { fetchPrevGrowth } from "@/lib/prev-growth";
 import { fetchSlopeAlongWind } from "@/lib/landfire";
 import { Incident, Weather } from "@/lib/types";
@@ -49,9 +49,11 @@ export async function POST(request: NextRequest) {
       horizonHours,
       prevRateKmh: growth?.prevRateKmh ?? null,
       prevDtH: growth?.prevDtH ?? null,
+      footprint: growth?.footprint ?? null,
+      footprintCount: growth?.footprintCount ?? null,
       slopeAlongWind,
       // Per-request override; else SPREAD_SHAPE env var, default circle.
-      shape: shape === "wind_ellipse" || shape === "circle" ? shape : undefined,
+      shape: shape && SPREAD_SHAPES.includes(shape) ? shape : undefined,
     });
     if (!result) {
       console.error("Spread model unavailable or produced a non-finite prediction");

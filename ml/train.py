@@ -39,6 +39,7 @@ def fit(X, y, groups, name):
 
 def main():
     d = load_pairs()
+    assert "log_foot_area_t0" in d, "run ml/build_shape_features.py first (leak-free footprint size)"
     tr = d[d.split == "train"]
     print(f"train: {len(tr)} pairs from {tr.fire_id.nunique()} fires")
     models, info = {}, {}

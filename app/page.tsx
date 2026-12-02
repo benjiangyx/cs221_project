@@ -43,7 +43,6 @@ export default function Home() {
   const [liveNws, setLiveNws] = useState<NwsEnrichment | null>(null);
   const [livePerimeter, setLivePerimeter] = useState<EnrichedIncident["perimeter"] | null>(null);
   const [liveFirms, setLiveFirms] = useState<EnrichedIncident["firms"] | null>(null);
-  const [firmsHotspots, setFirmsHotspots] = useState<{ lat: number; lon: number; frp: number }[]>([]);
 
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
@@ -54,10 +53,6 @@ export default function Home() {
       const data = await res.json();
       const incidents: EnrichedIncident[] = data.incidents || [];
       setLiveIncidents(incidents);
-
-      if (data.hotspotPoints) {
-        setFirmsHotspots(data.hotspotPoints);
-      }
 
       // Refresh the selected incident with the new data
       if (selectedLiveIncident) {
@@ -164,6 +159,9 @@ export default function Home() {
     return () => clearInterval(timer);
   }, [incident?.id, refreshData, fetchLiveIncidents]);
 
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [horizonH, setHorizonH] = useState(3);
+
   const handleRefresh = useCallback(() => {
     refreshData();
     fetchLiveIncidents();
@@ -175,6 +173,8 @@ export default function Home() {
         onRefresh={handleRefresh}
         lastUpdated={lastUpdated}
         liveIncidentCount={liveIncidents.length}
+        horizonH={horizonH}
+        onHorizonChange={setHorizonH}
       />
 
       <div className="flex-1 relative">
@@ -183,13 +183,30 @@ export default function Home() {
           envelopes={envelopes}
           assets={assets}
           perimeterPolygon={livePerimeter?.geometry ?? null}
-          firmsHotspots={firmsHotspots}
           liveIncidents={liveIncidents}
           selectedIncidentId={incident?.id}
           onIncidentSelect={handleMapMarkerClick}
+          horizonH={horizonH}
         />
 
-        <div className="absolute top-4 left-4 z-10 w-72 space-y-2 max-h-[calc(100vh-120px)] overflow-y-auto scrollbar-thin">
+        <button
+          type="button"
+          onClick={() => setPanelOpen((o) => !o)}
+          aria-expanded={panelOpen}
+          aria-controls="side-panel"
+          title={panelOpen ? "Hide panel" : "Show panel"}
+          className={`absolute top-4 z-20 h-8 w-6 flex items-center justify-center rounded-r-md bg-zinc-900/90 border border-l-0 border-zinc-700 text-zinc-300 hover:text-white hover:bg-zinc-800 transition-[left] duration-200 ${
+            panelOpen ? "left-[336px]" : "left-0"
+          }`}
+        >
+          {panelOpen ? "‹" : "›"}
+        </button>
+
+        <div
+          id="side-panel"
+          hidden={!panelOpen}
+          className="absolute top-4 left-4 z-10 w-[320px] space-y-2 max-h-[calc(100vh-120px)] overflow-y-auto scrollbar-thin"
+        >
           <IncidentList
             incidents={liveIncidents}
             selectedId={incident?.id ?? null}
@@ -206,7 +223,12 @@ export default function Home() {
             firms={liveFirms}
           />
 
-          <ExplainPanel spreadExplain={spreadExplain} />
+          <ExplainPanel
+            spreadExplain={spreadExplain}
+            nws={liveNws}
+            firms={liveFirms}
+            agencyReported={liveCalfire != null}
+          />
         </div>
       </div>
     </div>

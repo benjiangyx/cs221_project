@@ -3,6 +3,7 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import type { EnrichedIncident } from "@/lib/types";
+import { hotspotCount } from "@/lib/utils";
 
 interface IncidentListProps {
   incidents: EnrichedIncident[];
@@ -35,7 +36,7 @@ export default function IncidentList({
     return (
       <Card className="ic-card text-white">
         <CardContent className="p-4">
-          <div className="flex items-center gap-2 text-zinc-400 text-sm">
+          <div className="flex items-center gap-2 text-zinc-400 text-base">
             <span className="animate-pulse">Loading satellite fire detections...</span>
           </div>
         </CardContent>
@@ -47,7 +48,7 @@ export default function IncidentList({
     return (
       <Card className="ic-card text-white">
         <CardContent className="p-4">
-          <p className="text-zinc-400 text-sm">
+          <p className="text-zinc-400 text-base">
             No active fire detections found. Satellite data updates every ~3 hours.
           </p>
         </CardContent>
@@ -59,23 +60,23 @@ export default function IncidentList({
     <Card className="ic-card text-white">
       <CardHeader className="pb-2 pt-3 px-4">
         <div className="flex items-center justify-between">
-          <CardTitle className="text-sm font-bold flex items-center gap-2">
+          <CardTitle className="text-base font-bold flex items-center gap-2">
             Live Fire Detections
           </CardTitle>
           <Badge
             variant="outline"
-            className="text-[10px] px-1.5 py-0 border-purple-600 text-purple-400"
+            className="text-[12px] px-1.5 py-0 border-purple-600 text-purple-400"
           >
             {incidents.length} clusters
           </Badge>
         </div>
-        <p className="text-[10px] text-zinc-500 mt-0.5">
+        <p className="text-[12px] text-zinc-500 mt-0.5">
           NASA FIRMS satellite hotspots (VIIRS)
         </p>
       </CardHeader>
       <CardContent className="px-2 pb-2 space-y-1 max-h-[200px] overflow-y-auto scrollbar-thin">
         {incidents.map((enriched) => {
-          const { incident, calfire, nws, perimeter, firms, source } = enriched;
+          const { incident, calfire, nws, perimeter, firms } = enriched;
           const isSelected = selectedId === incident.id;
           const acres = calfire?.acres ?? perimeter?.acres ?? null;
           const county = calfire?.county ?? null;
@@ -94,14 +95,9 @@ export default function IncidentList({
               <div className="flex items-start justify-between gap-2">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-semibold text-white truncate">
+                    <span className="text-sm font-semibold text-white truncate">
                       {incident.name}
                     </span>
-                    {source === "firms" && (
-                      <Badge className="bg-purple-700 text-[9px] px-1 py-0 shrink-0">
-                        SAT
-                      </Badge>
-                    )}
                     {perimeter?.geometry && (
                       <Badge className="bg-green-800 text-[9px] px-1 py-0 shrink-0">
                         PERIM
@@ -125,34 +121,29 @@ export default function IncidentList({
                   </div>
                   <div className="flex items-center gap-2 mt-0.5">
                     {firms && (
-                      <>
-                        <span className="text-[10px] text-purple-300">
-                          {firms.pointCount} det.
-                        </span>
-                        <span className="text-[10px] text-orange-400">
-                          {firms.maxFrp.toFixed(0)} MW
-                        </span>
-                      </>
+                      <span className="text-[12px] text-zinc-400">
+                        {hotspotCount(firms.pointCount)}
+                      </span>
                     )}
                     {!firms && acres != null && (
-                      <span className="text-[10px] text-zinc-400">
+                      <span className="text-[12px] text-zinc-400">
                         {acres.toLocaleString()} ac
                       </span>
                     )}
                     {calfire?.containmentPct != null && (
-                      <span className="text-[10px] text-zinc-400">
+                      <span className="text-[12px] text-zinc-400">
                         {calfire.containmentPct}% cont.
                       </span>
                     )}
                     {county && (
-                      <span className="text-[10px] text-zinc-500">
+                      <span className="text-[12px] text-zinc-500">
                         {county}
                       </span>
                     )}
                   </div>
                 </div>
                 {updatedAt && (
-                  <span className="text-[10px] text-zinc-500 shrink-0 mt-0.5">
+                  <span className="text-[12px] text-zinc-500 shrink-0 mt-0.5">
                     {formatTimeAgo(updatedAt)}
                   </span>
                 )}

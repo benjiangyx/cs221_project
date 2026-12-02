@@ -4,6 +4,7 @@ import { Incident, Weather, NwsEnrichment } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { fuelLabel } from "@/lib/landfire";
+import { formatMph, hotspotCount, satelliteLabel } from "@/lib/utils";
 
 interface IncidentPanelProps {
   incident: Incident | null;
@@ -35,7 +36,7 @@ function WindArrow({ degrees }: { degrees: number }) {
   const rotation = (degrees + 180) % 360;
   return (
     <span
-      className="inline-block text-lg"
+      className="inline-block text-xl"
       style={{ transform: `rotate(${rotation}deg)` }}
       title={`Wind from ${degrees}°`}
     >
@@ -56,7 +57,7 @@ export default function IncidentPanel({
     return (
       <Card className="ic-card text-white">
         <CardContent className="p-4">
-          <p className="text-zinc-400 text-sm">Select a live incident to begin.</p>
+          <p className="text-zinc-400 text-base">Select a live incident to begin.</p>
         </CardContent>
       </Card>
     );
@@ -67,7 +68,7 @@ export default function IncidentPanel({
       <CardHeader className="pb-2 pt-3 px-4">
         <div className="flex items-center gap-2">
           <div className="flex-1 min-w-0">
-            <CardTitle className="text-base font-bold truncate">
+            <CardTitle className="text-lg font-bold truncate">
               {incident.name}
             </CardTitle>
           </div>
@@ -75,12 +76,12 @@ export default function IncidentPanel({
         {nws && (nws.hasRedFlagWarning || nws.hasWindAdvisory || nws.alerts.length > 0) && (
           <div className="flex flex-wrap gap-1 mt-1.5">
             {nws.hasRedFlagWarning && (
-              <Badge className="bg-red-700 text-[10px] px-1.5 py-0">
+              <Badge className="bg-red-700 text-[12px] px-1.5 py-0">
                 RED FLAG WARNING
               </Badge>
             )}
             {nws.hasWindAdvisory && (
-              <Badge className="bg-amber-700 text-[10px] px-1.5 py-0">
+              <Badge className="bg-amber-700 text-[12px] px-1.5 py-0">
                 WIND ADVISORY
               </Badge>
             )}
@@ -95,7 +96,7 @@ export default function IncidentPanel({
                 <Badge
                   key={alert.id}
                   variant="outline"
-                  className="text-[10px] px-1.5 py-0 border-amber-600 text-amber-400"
+                  className="text-[12px] px-1.5 py-0 border-amber-600 text-amber-400"
                 >
                   {alert.event}
                 </Badge>
@@ -106,24 +107,24 @@ export default function IncidentPanel({
       <CardContent className="px-4 pb-3 space-y-3">
         {calfire && (
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
               {calfire.acres != null && (
                 <div className="flex items-center gap-1.5">
                   <span className="ic-label">Acres</span>
-                  <span className="text-orange-400 font-bold text-sm tabular-nums">
+                  <span className="text-orange-400 font-bold text-base tabular-nums">
                     {calfire.acres.toLocaleString()}
                   </span>
                 </div>
               )}
               {calfire.county && (
-                <span className="text-zinc-500 text-xs">{calfire.county} County</span>
+                <span className="text-zinc-500 text-sm">{calfire.county} County</span>
               )}
               {calfire.url && (
                 <a
                   href={calfire.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="text-blue-400 hover:text-blue-300 underline text-xs"
+                  className="text-blue-400 hover:text-blue-300 underline text-sm"
                 >
                   CAL FIRE
                 </a>
@@ -164,10 +165,10 @@ export default function IncidentPanel({
         )}
 
         {perimeter && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
             <Badge
               variant="outline"
-              className={`text-[10px] px-1.5 py-0 ${
+              className={`text-[12px] px-1.5 py-0 ${
                 perimeter.displayStatus === "Active"
                   ? "border-red-500 text-red-400"
                   : "border-zinc-600 text-zinc-400"
@@ -184,33 +185,19 @@ export default function IncidentPanel({
               </div>
             )}
             {perimeter.geometry && (
-              <Badge className="bg-green-800 text-[10px] px-1.5 py-0">
+              <Badge className="bg-green-800 text-[12px] px-1.5 py-0">
                 HAS POLYGON
               </Badge>
             )}
-            <span className="text-zinc-600 text-[10px]">
+            <span className="text-zinc-600 text-[12px]">
               via {perimeter.source}
             </span>
           </div>
         )}
 
         {firms && (
-          <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-            <Badge className="bg-purple-700 text-[10px] px-1.5 py-0">
-              SATELLITE
-            </Badge>
-            <div className="flex items-center gap-1">
-              <span className="text-zinc-400">Detections:</span>
-              <span className="text-purple-300 font-semibold">
-                {firms.pointCount}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <span className="text-zinc-400">Max FRP:</span>
-              <span className="text-orange-400 font-semibold">
-                {firms.maxFrp.toFixed(1)} MW
-              </span>
-            </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm">
+            <span className="text-zinc-200 font-semibold">{hotspotCount(firms.pointCount)}</span>
             <div className="flex items-center gap-1">
               <span className="text-zinc-400">Last seen:</span>
               <span className="text-zinc-200">
@@ -223,14 +210,14 @@ export default function IncidentPanel({
               </span>
             </div>
             {firms.satellites.length > 0 && (
-              <span className="text-zinc-600 text-[10px]">
-                via {firms.satellites.join(", ")}
+              <span className="text-zinc-600 text-[12px]">
+                via {firms.satellites.map(satelliteLabel).join(", ")}
               </span>
             )}
           </div>
         )}
 
-        <div className="text-xs text-zinc-400 space-y-1">
+        <div className="text-sm text-zinc-400 space-y-1">
           <div className="flex justify-between">
             <span>Location</span>
             <span className="text-zinc-200">
@@ -251,11 +238,11 @@ export default function IncidentPanel({
             <span className="flex items-center gap-1.5">
               <Badge
                 variant="outline"
-                className="text-[10px] px-1.5 py-0 border-orange-600 text-orange-400"
+                className="text-[12px] px-1.5 py-0 border-orange-600 text-orange-400"
               >
                 {fuelLabel(incident.fuelProxy)}
               </Badge>
-              <span className="text-[10px] text-zinc-500">
+              <span className="text-[12px] text-zinc-500">
                 {incident.fuelSource === "LANDFIRE" ? "LANDFIRE" : "estimated"}
               </span>
             </span>
@@ -269,25 +256,39 @@ export default function IncidentPanel({
         </div>
 
         {incident.notes && (
-          <p className="text-xs text-zinc-500 italic border-l-2 border-zinc-700 pl-2">
+          <p className="text-sm text-zinc-500 italic border-l-2 border-zinc-700 pl-2">
             {incident.notes}
           </p>
         )}
 
-        {nws?.forecastSummary && (
+        {nws && nws.forecastPeriods.length > 0 && (
           <div className="border-t border-zinc-700 pt-2">
-            <div className="text-xs font-semibold text-zinc-300 mb-1">
+            <div className="text-sm font-semibold text-zinc-300 mb-1">
               NWS Forecast
             </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              {nws.forecastSummary}
-            </p>
+            <ul className="space-y-1.5">
+              {nws.forecastPeriods.map((p) => (
+                <li key={p.number} className="text-[13px] leading-snug">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-medium text-zinc-200">{p.name}</span>
+                    <span className="text-zinc-300 tabular-nums">
+                      {p.isDaytime ? "High" : "Low"} {p.temperature}°{p.temperatureUnit}
+                    </span>
+                  </div>
+                  <div className="text-zinc-400">
+                    {p.shortForecast.replace(/ And /g, " & ")}
+                    {" · "}
+                    Wind from {p.windDirection} {p.windSpeed.replace(/(\d+) to (\d+)/, "$1–$2")}
+                  </div>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 
         {weather && (
           <div className="border-t border-zinc-700 pt-2">
-            <div className="text-xs font-semibold text-zinc-300 mb-1.5">
+            <div className="text-sm font-semibold text-zinc-300 mb-1.5">
               {weather.source === "climatology"
                 ? "Typical Weather (live data unavailable)"
                 : weather.source === "nws"
@@ -295,7 +296,7 @@ export default function IncidentPanel({
                   : "Current Weather"}
             </div>
             {weather.source === "climatology" && (
-              <p className="text-[11px] text-amber-400 leading-relaxed mb-1.5">
+              <p className="text-[13px] text-amber-400 leading-relaxed mb-1.5">
                 Not observed conditions. Median weather during{" "}
                 {weather.climatology?.scope === "nearby"
                   ? `${weather.climatology.fires} past fires within ${weather.climatology.radiusKm} km`
@@ -303,18 +304,18 @@ export default function IncidentPanel({
                 in {weather.climatology?.months ?? "this season"} (ERA5, 2018–2024).
               </p>
             )}
-            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Wind</span>
                 <span className="text-zinc-200 flex items-center gap-1">
-                  {weather.windSpeedMps.toFixed(1)} m/s
+                  {formatMph(weather.windSpeedMps)}
                   <WindArrow degrees={weather.windDirDeg} />
                 </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-zinc-400">Gust</span>
                 <span className="text-zinc-200">
-                  {weather.windGustMps.toFixed(1)} m/s
+                  {formatMph(weather.windGustMps)}
                 </span>
               </div>
               <div className="flex justify-between">

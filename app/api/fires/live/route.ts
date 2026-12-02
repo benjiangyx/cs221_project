@@ -7,7 +7,6 @@ import { fetchLandfireFuel } from "@/lib/landfire";
 import { getArcGisPerimeters } from "@/lib/arcgis-perimeters";
 import { fetchCalFireIncidents } from "@/lib/calfire";
 import { attachCalFireData } from "@/lib/incident-match";
-import type { FirmsHotspot } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -44,9 +43,7 @@ export async function GET(req: Request) {
     const clusters = clusterHotspots(hotspots);
     const topClusters = clusters.slice(0, limit);
 
-    const enriched = topClusters.map((cluster, idx) =>
-      clusterToEnrichedIncident(cluster, idx)
-    );
+    const enriched = topClusters.map(clusterToEnrichedIncident);
 
     // Public keyless endpoints; a failure just leaves incidents unmatched.
     const [perimeters, calfireRecords] = await Promise.all([
@@ -89,18 +86,7 @@ export async function GET(req: Request) {
       })
     );
 
-    // Raw points for the map heat layer.
-    const hotspotPoints: { lat: number; lon: number; frp: number }[] =
-      hotspots.map((hs: FirmsHotspot) => ({
-        lat: hs.latitude,
-        lon: hs.longitude,
-        frp: hs.frp,
-      }));
-
-    return NextResponse.json({
-      incidents: enriched,
-      hotspotPoints,
-    });
+    return NextResponse.json({ incidents: enriched });
   } catch (err) {
     console.error("[API /fires/live] Error:", err);
     return NextResponse.json(
